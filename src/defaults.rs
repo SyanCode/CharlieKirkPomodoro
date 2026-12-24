@@ -136,7 +136,7 @@ pub fn install(dir: PathBuf, ctx: eframe::egui::Context, progress: SharedProgres
             return;
         }
         p.running = true;
-        p.message = "Téléchargement des assets par défaut…".into();
+        p.message = "Téléchargement des memes par défaut…".into();
     }
     std::thread::spawn(move || {
         let set = |msg: String, changed: bool| {
@@ -152,11 +152,7 @@ pub fn install(dir: PathBuf, ctx: eframe::egui::Context, progress: SharedProgres
                 continue;
             }
             set(format!("Téléchargement {}/{} : {}", i + 1, total, asset.name), false);
-            let result = match asset.kind {
-                Kind::Image => fetch(asset, &dir),
-                _ => fetch(asset, &dir),
-            };
-            match result {
+            match fetch(asset, &dir) {
                 Ok(()) => set(format!("{} téléchargé", asset.name), true),
                 Err(e) => failures.push(format!("{} ({e})", asset.name)),
             }
@@ -166,10 +162,10 @@ pub fn install(dir: PathBuf, ctx: eframe::egui::Context, progress: SharedProgres
         p.changed = true;
         if failures.is_empty() {
             let _ = std::fs::write(marker(&dir), "ok");
-            p.message = "Assets par défaut installés.".into();
+            p.message = "Memes par défaut installés.".into();
         } else {
             p.message = format!(
-                "Échecs : {}. Ouvre « Outils » pour vérifier yt-dlp et ffmpeg.",
+                "Échecs : {}. Ouvre « Outils et mises à jour » pour vérifier yt-dlp et ffmpeg.",
                 failures.join(", ")
             );
         }

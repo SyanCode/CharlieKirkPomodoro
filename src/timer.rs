@@ -5,48 +5,64 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
     Work,
-    Break,
+    ShortBreak,
+    LongBreak,
 }
 
 impl Phase {
     pub fn label(self) -> &'static str {
         match self {
             Phase::Work => "TRAVAIL",
-            Phase::Break => "PAUSE",
+            Phase::ShortBreak => "PAUSE",
+            Phase::LongBreak => "PAUSE LONGUE",
         }
     }
 
-    fn other(self) -> Phase {
-        match self {
-            Phase::Work => Phase::Break,
-            Phase::Break => Phase::Work,
-        }
+    pub fn is_break(self) -> bool {
+        self != Phase::Work
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Durations {
+    pub work_min: u32,
+    pub short_break_min: u32,
+    pub long_break_min: u32,
+    /// Nombre de sessions de travail avant une pause longue.
+    pub sessions_per_cycle: u32,
+    /// Enchaîne la phase suivante sans attendre un clic.
+    pub auto_start: bool,
 }
 
 pub struct Pomodoro {
-    pub phase: Phase,
-    pub work_min: u32,
-    pub break_min: u32,
+    phase: Phase,
     pub running: bool,
+    config: Durations,
     remaining: Duration,
+    /// Sessions terminées dans le cycle en cours.
+    done: u32,
 }
 
 impl Pomodoro {
-    pub fn new(work_min: u32, break_min: u32) -> Self {
-        Self {
-            phase: Phase::Work,
-            work_min,
-            break_min,
-            running: false,
-            remaining: Duration::from_secs(u64::from(work_min) * 60),
-        }
+    pub fn new(config: Durations) -> Self {
+        let mut p = Self { phase: Phase::Work, running: false, config, remaining: Duration::ZERO, done: 0 };
+        p.remaining = p.phase_len();
+        p
     }
 
-    fn phase_len(&self, phase: Phase) -> Duration {
-        let min = match phase {
-            Phase::Work => self.work_min,
-            Phase::Break => self.break_min,
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub fn done_in_cycle(&self) -> u32 {
+        self.done
+    }
+
+    fn phase_len(&self) -> Duration {
+        let min = match self.phase {
+            Phase::Work => self.config.work_min,
+            Phase::ShortBreak => self.config.short_break_min,
+            Phase::LongBreak => self.config.long_break_min,
         };
         Duration::from_secs(u64::from(min.max(1)) * 60)
     }
@@ -56,36 +72,69 @@ impl Pomodoro {
         self.remaining.as_millis().div_ceil(1000) as u64
     }
 
+    /// Part écoulée de la phase, de 0 à 1.
+    pub fn progress(&self) -> f32 {
+        1.0 - (self.remaining.as_secs_f32() / self.phase_len().as_secs_f32()).clamp(0.0, 1.0)
+    }
+
+    /// La phase en cours a-t-elle déjà commencé à s'écouler ?
+    pub fn started(&self) -> bool {
+        self.remaining != self.phase_len()
+    }
+
     pub fn toggle(&mut self) {
         self.running = !self.running;
     }
 
-    /// Remet une session de travail complète.
+    /// Revient au début d'un cycle complet.
     pub fn reset(&mut self) {
-        self.running = false;
-        self.phase = Phase::Work;
-        self.remaining = self.phase_len(Phase::Work);
+        *self = Self::new(self.config);
     }
 
-    /// Reapplique les durées réglées à la phase courante (uniquement à l'arrêt).
-    pub fn apply_settings(&mut self) {
-        if !self.running {
-            self.remaining = self.phase_len(self.phase);
-        }
+    /// Applique de nouveaux réglages. Une phase déjà entamée garde le temps écoulé.
+    pub fn configure(&mut self, config: Durations) {
+        let elapsed = self.phase_len().saturating_sub(self.remaining);
+        self.config = config;
+        // Au moins une seconde : réduire la durée ne doit pas « terminer » une session.
+        self.remaining = self.phase_len().saturating_sub(elapsed).max(Duration::from_secs(1));
+        self.done = self.done.min(config.sessions_per_cycle.saturating_sub(1));
     }
 
-    /// Fait avancer le temps. Renvoie `true` si la phase vient de changer.
-    pub fn advance(&mut self, dt: Duration) -> bool {
+    fn enter(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.remaining = self.phase_len();
+    }
+
+    /// Passe à la phase suivante. Une session sautée ne compte pas dans le cycle.
+    pub fn skip(&mut self) {
+        let next = if self.phase.is_break() { Phase::Work } else { Phase::ShortBreak };
+        self.enter(next);
+    }
+
+    /// Fait avancer le temps. Renvoie la phase qui vient de se terminer, s'il y en a une.
+    pub fn advance(&mut self, dt: Duration) -> Option<Phase> {
         if !self.running {
-            return false;
+            return None;
         }
         if dt < self.remaining {
             self.remaining -= dt;
-            return false;
+            return None;
         }
-        self.phase = self.phase.other();
-        self.remaining = self.phase_len(self.phase);
-        true
+        let ended = self.phase;
+        let next = if ended.is_break() {
+            Phase::Work
+        } else {
+            self.done += 1;
+            if self.done >= self.config.sessions_per_cycle.max(1) {
+                self.done = 0;
+                Phase::LongBreak
+            } else {
+                Phase::ShortBreak
+            }
+        };
+        self.enter(next);
+        self.running = self.config.auto_start;
+        Some(ended)
     }
 }
 
@@ -93,38 +142,82 @@ impl Pomodoro {
 mod tests {
     use super::*;
 
-    #[test]
-    fn defaults_to_25_minutes() {
-        let p = Pomodoro::new(25, 5);
-        assert_eq!(p.remaining_secs(), 25 * 60);
+    const CONFIG: Durations =
+        Durations { work_min: 25, short_break_min: 5, long_break_min: 15, sessions_per_cycle: 4, auto_start: true };
+
+    fn mins(m: u64) -> Duration {
+        Duration::from_secs(m * 60)
     }
 
     #[test]
     fn does_not_advance_when_paused() {
-        let mut p = Pomodoro::new(25, 5);
-        assert!(!p.advance(Duration::from_secs(60)));
+        let mut p = Pomodoro::new(CONFIG);
+        assert_eq!(p.advance(mins(1)), None);
         assert_eq!(p.remaining_secs(), 25 * 60);
+        assert!(!p.started());
     }
 
     #[test]
     fn switches_to_break_then_back() {
-        let mut p = Pomodoro::new(25, 5);
+        let mut p = Pomodoro::new(CONFIG);
         p.toggle();
-        assert!(!p.advance(Duration::from_secs(25 * 60 - 1)));
+        assert_eq!(p.advance(Duration::from_secs(25 * 60 - 1)), None);
         assert_eq!(p.remaining_secs(), 1);
-        assert!(p.advance(Duration::from_secs(1)));
-        assert_eq!(p.phase, Phase::Break);
-        assert_eq!(p.remaining_secs(), 5 * 60);
-        assert!(p.advance(Duration::from_secs(5 * 60)));
-        assert_eq!(p.phase, Phase::Work);
+        assert_eq!(p.advance(Duration::from_secs(1)), Some(Phase::Work));
+        assert_eq!((p.phase(), p.remaining_secs()), (Phase::ShortBreak, 5 * 60));
+        assert_eq!(p.advance(mins(5)), Some(Phase::ShortBreak));
+        assert_eq!(p.phase(), Phase::Work);
     }
 
     #[test]
-    fn reset_restores_work_phase() {
-        let mut p = Pomodoro::new(10, 2);
+    fn long_break_after_a_full_cycle() {
+        let mut p = Pomodoro::new(CONFIG);
         p.toggle();
-        p.advance(Duration::from_secs(10 * 60));
+        for n in 1..4 {
+            p.advance(mins(25));
+            assert_eq!((p.phase(), p.done_in_cycle()), (Phase::ShortBreak, n));
+            p.advance(mins(5));
+        }
+        p.advance(mins(25));
+        assert_eq!((p.phase(), p.done_in_cycle(), p.remaining_secs()), (Phase::LongBreak, 0, 15 * 60));
+        p.advance(mins(15));
+        assert_eq!(p.phase(), Phase::Work);
+    }
+
+    #[test]
+    fn waits_for_a_click_without_auto_start() {
+        let mut p = Pomodoro::new(Durations { auto_start: false, ..CONFIG });
+        p.toggle();
+        p.advance(mins(25));
+        assert_eq!((p.phase(), p.running), (Phase::ShortBreak, false));
+    }
+
+    #[test]
+    fn skipping_work_does_not_count_as_done() {
+        let mut p = Pomodoro::new(CONFIG);
+        p.skip();
+        assert_eq!((p.phase(), p.done_in_cycle()), (Phase::ShortBreak, 0));
+        p.skip();
+        assert_eq!(p.phase(), Phase::Work);
+    }
+
+    #[test]
+    fn new_durations_keep_elapsed_time() {
+        let mut p = Pomodoro::new(CONFIG);
+        p.toggle();
+        p.advance(mins(10));
+        p.configure(Durations { work_min: 30, ..CONFIG });
+        assert_eq!(p.remaining_secs(), 20 * 60);
+        p.configure(Durations { work_min: 5, ..CONFIG });
+        assert_eq!((p.phase(), p.remaining_secs()), (Phase::Work, 1));
+    }
+
+    #[test]
+    fn reset_restores_a_fresh_cycle() {
+        let mut p = Pomodoro::new(CONFIG);
+        p.toggle();
+        p.advance(mins(25));
         p.reset();
-        assert_eq!((p.phase, p.running, p.remaining_secs()), (Phase::Work, false, 600));
+        assert_eq!((p.phase(), p.running, p.done_in_cycle(), p.remaining_secs()), (Phase::Work, false, 0, 1500));
     }
 }

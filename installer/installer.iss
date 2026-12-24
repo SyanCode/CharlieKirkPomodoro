@@ -45,13 +45,13 @@ Name: "{autodesktop}\CharlieKirkPomodoro"; Filename: "{app}\charliekirkpomodoro.
 Filename: "{app}\charliekirkpomodoro.exe"; Description: "Lancer CharlieKirkPomodoro"; Flags: nowait postinstall skipifsilent
 
 [Code]
-{ À la désinstallation, propose (sans obliger) de supprimer aussi les memes et réglages. }
+{ À la désinstallation, propose (sans obliger) de supprimer aussi les memes, réglages et statistiques. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
   begin
     if MsgBox('L''appli a été désinstallée.' + #13#10 + #13#10 +
-              'Veux-tu aussi supprimer tes memes et réglages enregistrés ?' + #13#10 +
+              'Veux-tu aussi supprimer tes memes, réglages et statistiques ?' + #13#10 +
               '(Tu peux répondre Non : rien d''autre ne reste sur ton ordinateur.)',
               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
