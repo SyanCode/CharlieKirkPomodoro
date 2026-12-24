@@ -1,9 +1,21 @@
 # CharlieKirkPomodoro
 
 Application de bureau native écrite en **Rust** (Windows / macOS / Linux) : un Pomodoro
-(25 min de travail / 5 min de pause par défaut, réglables) qui surveille ta webcam.
-Si tu détournes la tête ou quittes l'écran pendant une session de travail, l'écran est
-inondé de memes de Charlie Kirk. Dès que tu remets ton visage devant l'écran, ça s'arrête.
+qui surveille ta webcam. Si tu détournes la tête ou quittes l'écran pendant une session de
+travail, l'écran est inondé de memes de Charlie Kirk. Dès que tu remets ton visage devant
+l'écran, ça s'arrête.
+
+- **Cycle complet** : 25 min de travail, 5 min de pause, 15 min de pause longue toutes les
+  4 sessions. Tout est réglable et conservé d'un lancement à l'autre.
+- **Flood par-dessus toutes tes applis**, même quand la fenêtre du Pomodoro est réduite. Il laisse
+  passer les clics et ne recouvre jamais la fenêtre de l'appli, pour pouvoir toujours l'arrêter.
+- **Pause automatique** si tu t'absentes plus de 2 min ou si l'ordinateur se met en veille.
+- **Statistiques du jour** : sessions, temps de concentration, distractions, série de jours.
+- **Carillon** à chaque fin de phase et temps restant dans le titre de la fenêtre.
+- **Mode sans caméra** : décoche « Surveiller avec la caméra » pour un Pomodoro classique.
+
+Raccourcis (fenêtre de l'appli active) : `Espace` démarrer / pause, `S` phase suivante,
+`R` réinitialiser.
 
 La détection (SeetaFace via `rustface`) tourne en local, le modèle est embarqué dans le
 binaire : aucune image de la caméra ne quitte ta machine, pas besoin de connexion.
@@ -37,11 +49,12 @@ Sous macOS, autorise l'accès caméra au premier lancement.
 
 ## Confidentialité et désinstallation
 
-La caméra n'est utilisée que pendant une session de travail, uniquement pour savoir si un visage
-est devant l'écran : rien n'est enregistré ni envoyé, et rien n'est téléchargé sans ton accord.
+La caméra n'est allumée que pendant une session de travail (elle s'éteint pendant les pauses et
+quand le minuteur est arrêté), uniquement pour savoir si un visage est devant l'écran : rien n'est enregistré ni envoyé, et rien n'est téléchargé sans ton accord.
 Désinstaller est sans risque : Paramètres Windows > Applications (ou Menu Démarrer >
 Désinstaller), glisser l'appli dans la corbeille sous macOS, `sudo apt remove charliekirkpomodoro`
-sous Linux. L'installateur Windows propose de garder ou supprimer tes memes à ce moment-là.
+sous Linux. L'installateur Windows propose de garder ou supprimer tes memes, réglages et
+statistiques à ce moment-là.
 
 L'icône (`assets/icon.*`) est générée par `tools/make_icon.py` à partir d'une photo.
 
@@ -50,7 +63,7 @@ L'icône (`assets/icon.*`) est générée par `tools/make_icon.py` à partir d'u
 Au démarrage, l'appli demande à GitHub quelle est la dernière version (aucune donnée personnelle
 envoyée) et affiche un bandeau si une version plus récente existe. Sous Windows, « Télécharger et
 installer » récupère et lance le nouvel installateur ; ailleurs, la page de téléchargement s'ouvre.
-Le bouton « Vérifier les mises à jour » (menu « Memes, à propos et désinstallation ») le fait à la
+Le bouton « Vérifier les mises à jour » (section « Outils et mises à jour ») le fait à la
 demande, et « Vérifier les outils » affiche l'état de yt-dlp, ffmpeg et ffprobe avec la raison d'un
 éventuel problème. Chaque push de code sur `main` publie automatiquement une nouvelle version
 (`1.0.<numéro>`) dans les Releases.
@@ -60,15 +73,15 @@ demande, et « Vérifier les outils » affiche l'état de yt-dlp, ffmpeg et ffpr
 Au premier lancement, l'appli te **demande** si tu veux télécharger sur ta machine (rien n'est dans le dépôt) des assets
 par défaut dans le dossier des memes : 5 images, 3 vidéos (phonk, funk, phonk slowed + reverb) et
 une piste audio (à partir de 0:42). La liste est dans `src/defaults.rs`. Le bouton
-**Télécharger les assets par défaut** relance le téléchargement (les fichiers déjà présents
+**Télécharger les memes par défaut** relance le téléchargement (les fichiers déjà présents
 sont conservés). Les images n'ont besoin de rien ; les vidéos et l'audio nécessitent
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) et [ffmpeg](https://ffmpeg.org/download.html) dans le PATH.
 Tu peux supprimer, remplacer ou ajouter des fichiers librement.
 
 ## Memes, vidéos et son
 
-Clique sur **Ouvrir le dossier des memes** et dépose-y tes fichiers (rechargés au prochain
-téléchargement ou au prochain lancement) :
+Dans la section « Memes », clique sur **Ouvrir le dossier** et dépose-y tes fichiers : ils sont pris
+en compte dès que tu reviens sur l'appli. **Tester (5 s)** montre le résultat sans attendre.
 
 | Type | Formats | Comportement |
 |---|---|---|
@@ -84,6 +97,24 @@ générées sont utilisées.
 
 ## Réglages
 
-Les délais de déclenchement/arrêt sont dans `src/guard.rs`, le score de détection dans
-`src/vision.rs`. Le flood n'a lieu que pendant les phases de travail, pas pendant la pause.
-La caméra utilisée est la première détectée (index 0).
+Tout se règle dans l'appli, section « Réglages » : durées, enchaînement automatique, tolérance
+avant les memes, pause automatique, choix de la caméra, carillon et volume. Ils sont enregistrés
+dans `settings.json` (dossier de configuration de l'appli), les statistiques dans `stats.json`.
+
+Le score de détection du visage est dans `src/vision.rs`.
+
+Limites connues : le flood couvre l'écran principal seulement. Sous Linux, il a besoin de X11 ou
+de XWayland (utilisé automatiquement) et d'un compositeur pour la transparence.
+
+## Code
+
+| Fichier | Rôle |
+|---|---|
+| `app.rs` | état de l'appli et logique à chaque image |
+| `ui.rs` | fenêtre principale |
+| `flood.rs` | fenêtre des memes |
+| `timer.rs`, `guard.rs` | cycle Pomodoro, délai avant le flood |
+| `vision.rs` | webcam et détection du visage |
+| `settings.rs`, `stats.rs`, `store.rs` | réglages, statistiques, fichiers JSON |
+| `memes.rs`, `video.rs`, `audio.rs` | contenus affichés et joués |
+| `defaults.rs`, `deps.rs`, `update.rs` | téléchargements, outils externes, mises à jour |

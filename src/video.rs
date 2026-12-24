@@ -37,13 +37,13 @@ pub struct VideoPlayer {
 }
 
 impl VideoPlayer {
-    pub fn start(path: PathBuf, mixer: Option<Mixer>, ctx: eframe::egui::Context) -> Self {
+    pub fn start(path: PathBuf, mixer: Option<Mixer>, volume: f32, ctx: eframe::egui::Context) -> Self {
         let frame = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
 
         if let Some(mixer) = mixer {
             let (path, stop) = (path.clone(), stop.clone());
-            std::thread::spawn(move || play_audio(&path, &mixer, &stop));
+            std::thread::spawn(move || play_audio(&path, &mixer, volume, &stop));
         }
         {
             let (frame, stop) = (frame.clone(), stop.clone());
@@ -115,12 +115,13 @@ fn decode_audio(path: &Path) -> Vec<f32> {
     out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
 }
 
-fn play_audio(path: &Path, mixer: &Mixer, stop: &AtomicBool) {
+fn play_audio(path: &Path, mixer: &Mixer, volume: f32, stop: &AtomicBool) {
     let samples = decode_audio(path);
     if samples.is_empty() || stop.load(Ordering::Relaxed) {
         return; // vidéo sans piste audio
     }
     let player = AudioPlayer::connect_new(mixer);
+    player.set_volume(volume);
     let source = SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(AUDIO_RATE).unwrap(), samples);
     player.append(source.repeat_infinite());
     while !stop.load(Ordering::Relaxed) {
@@ -167,7 +168,7 @@ mod tests {
         assert!(!decode_audio(&with).is_empty());
         assert!(decode_audio(&without).is_empty());
 
-        let player = VideoPlayer::start(with, None, eframe::egui::Context::default());
+        let player = VideoPlayer::start(with, None, 1.0, eframe::egui::Context::default());
         let mut frame = None;
         for _ in 0..100 {
             frame = player.take_frame();
