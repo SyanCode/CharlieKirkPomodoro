@@ -1,8 +1,8 @@
 # CharlieKirkPomodoro
 
 Application de bureau native écrite en **Rust** (Windows / macOS / Linux) : un Pomodoro
-qui surveille ta webcam. Si tu détournes la tête ou quittes l'écran pendant une session de
-travail, l'écran est inondé de memes de Charlie Kirk. Dès que tu remets ton visage devant
+qui surveille ta webcam. Si tu détournes la tête ou les yeux, ou quittes l'écran pendant une session de
+travail, l'écran est inondé de memes de Charlie Kirk. Dès que tu regardes de nouveau
 l'écran, ça s'arrête.
 
 - **Cycle complet** : 25 min de travail, 5 min de pause, 15 min de pause longue toutes les
@@ -17,11 +17,14 @@ l'écran, ça s'arrête.
 Raccourcis (fenêtre de l'appli active) : `Espace` démarrer / pause, `S` phase suivante,
 `R` réinitialiser.
 
-La détection (SeetaFace via `rustface`) tourne en local, le modèle est embarqué dans le
-binaire : aucune image de la caméra ne quitte ta machine, pas besoin de connexion.
+La détection (modèles MediaPipe exécutés par `tract`) tourne en local, les modèles sont embarqués
+dans le binaire : aucune image de la caméra ne quitte ta machine, pas besoin de connexion.
 
-Le détecteur ne reconnaît que les visages de face : tourner la tête, la baisser ou
-sortir du cadre compte comme « détourner le regard ». Le suivi des yeux seuls n'est pas géré.
+L'appli mesure la direction de ta tête et de tes yeux. Regarde l'écran au moment où tu appuies sur
+Démarrer : cette position sert de référence, puis regarder nettement sur le côté, en bas, en l'air ou
+sortir du cadre compte comme « détourner le regard ». Si elle se trompe, clique sur **Recalibrer** ou
+change la **Sensibilité** dans les réglages. Les yeux seuls sont moins fiables que la tête, surtout dans
+une pièce sombre ou avec des reflets sur des lunettes.
 
 ## Installer (Windows)
 
@@ -50,7 +53,7 @@ Sous macOS, autorise l'accès caméra au premier lancement.
 ## Confidentialité et désinstallation
 
 La caméra n'est allumée que pendant une session de travail (elle s'éteint pendant les pauses et
-quand le minuteur est arrêté), uniquement pour savoir si un visage est devant l'écran : rien n'est enregistré ni envoyé, et rien n'est téléchargé sans ton accord.
+quand le minuteur est arrêté), uniquement pour savoir si tu regardes l'écran : rien n'est enregistré ni envoyé, et rien n'est téléchargé sans ton accord.
 Désinstaller est sans risque : Paramètres Windows > Applications (ou Menu Démarrer >
 Désinstaller), glisser l'appli dans la corbeille sous macOS, `sudo apt remove charliekirkpomodoro`
 sous Linux. L'installateur Windows propose de garder ou supprimer tes memes, réglages et
@@ -101,7 +104,7 @@ Tout se règle dans l'appli, section « Réglages » : durées, enchaînement au
 avant les memes, pause automatique, choix de la caméra, carillon et volume. Ils sont enregistrés
 dans `settings.json` (dossier de configuration de l'appli), les statistiques dans `stats.json`.
 
-Le score de détection du visage est dans `src/vision.rs`.
+Les angles tolérés sont dans `src/attention.rs`.
 
 Limites connues : le flood couvre l'écran principal seulement. Sous Linux, il a besoin de X11 ou
 de XWayland (utilisé automatiquement) et d'un compositeur pour la transparence.
@@ -114,7 +117,8 @@ de XWayland (utilisé automatiquement) et d'un compositeur pour la transparence.
 | `ui.rs` | fenêtre principale |
 | `flood.rs` | fenêtre des memes |
 | `timer.rs`, `guard.rs` | cycle Pomodoro, délai avant le flood |
-| `vision.rs` | webcam et détection du visage |
+| `vision.rs` | capture de la webcam |
+| `gaze.rs`, `attention.rs` | direction du regard, décision « regarde l'écran ou non » |
 | `settings.rs`, `stats.rs`, `store.rs` | réglages, statistiques, fichiers JSON |
 | `memes.rs`, `video.rs`, `audio.rs` | contenus affichés et joués |
 | `defaults.rs`, `deps.rs`, `update.rs` | téléchargements, outils externes, mises à jour |

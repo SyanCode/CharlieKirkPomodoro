@@ -1,23 +1,18 @@
-//! Capture webcam + détection de visage de face (SeetaFace via `rustface`).
-//!
-//! Le détecteur ne reconnaît que les visages à peu près de face : si tu tournes la tête,
-//! baisses la tête ou quittes l'écran, plus aucun visage n'est trouvé => "tu détournes le regard".
+//! Capture webcam : lit les images et fait juger la direction du regard (`gaze`, puis `attention`).
 
+use crate::attention::{Attention, Verdict};
+use crate::gaze::Analyzer;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType};
 use nokhwa::Camera;
-use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const MODEL: &[u8] = include_bytes!("../assets/seeta_fd_frontal_v1.0.bin");
-/// Largeur max de l'image analysée (la capture est sous-échantillonnée).
-const TARGET_WIDTH: u32 = 320;
-/// Score minimal SeetaFace pour accepter un visage.
-const MIN_SCORE: f64 = 2.0;
-const FRAME_INTERVAL: Duration = Duration::from_millis(66);
+/// Largeur max de l'aperçu affiché.
+const PREVIEW_WIDTH: u32 = 320;
+const ANALYSIS_INTERVAL: Duration = Duration::from_millis(80);
 /// Une caméra qui s'allume donne d'abord des images sombres : on ne juge pas tout de suite.
 const WARM_UP: Duration = Duration::from_millis(1500);
 /// Sans nouvelle image depuis ce délai, l'information n'est plus fiable.
@@ -41,8 +36,9 @@ pub enum CamStatus {
 
 pub struct Shared {
     pub status: CamStatus,
-    /// Un visage de face est visible.
-    looking: bool,
+    verdict: Verdict,
+    /// Multiplie les écarts de regard autorisés (voir `Attention::update`).
+    pub tolerance: f32,
     last_frame: Option<Instant>,
     pub preview: Option<Preview>,
 }
@@ -50,7 +46,12 @@ pub struct Shared {
 impl Shared {
     /// L'utilisateur est-il face à l'écran ? En cas de doute (caméra muette), oui.
     pub fn is_looking(&self, now: Instant) -> bool {
-        self.looking || self.last_frame.is_none_or(|t| now.saturating_duration_since(t) > STALE)
+        self.verdict(now).is_looking()
+    }
+
+    pub fn verdict(&self, now: Instant) -> Verdict {
+        let stale = self.last_frame.is_none_or(|t| now.saturating_duration_since(t) > STALE);
+        if stale { Verdict::Looking } else { self.verdict }
     }
 }
 
@@ -81,7 +82,8 @@ impl Vision {
     pub fn start(ctx: eframe::egui::Context, camera: u32, previous: Option<JoinHandle<()>>) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             status: CamStatus::Starting,
-            looking: true,
+            verdict: Verdict::Calibrating,
+            tolerance: 1.0,
             last_frame: None,
             preview: None,
         }));
@@ -93,7 +95,7 @@ impl Vision {
                 if let Err(e) = run(&ctx, camera, &shared, &stop) {
                     let mut s = shared.lock().unwrap();
                     s.status = CamStatus::Error(e);
-                    s.looking = true; // sans caméra, on ne punit pas l'utilisateur
+                    s.verdict = Verdict::Looking; // sans caméra, on ne punit pas l'utilisateur
                     s.preview = None;
                     ctx.request_repaint();
                 }
@@ -131,12 +133,7 @@ fn run(
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let model = rustface::read_model(Cursor::new(MODEL)).map_err(|e| format!("modèle: {e}"))?;
-    let mut detector = rustface::create_detector_with_model(model);
-    detector.set_min_face_size(40);
-    detector.set_score_thresh(MIN_SCORE);
-    detector.set_pyramid_scale_factor(0.8);
-    detector.set_slide_window_step(4, 4);
+    let analyzer = Analyzer::new()?;
 
     let wanted = CameraFormat::new_from(640, 480, FrameFormat::MJPEG, 30);
     let format = RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(wanted));
@@ -147,11 +144,18 @@ fn run(
         .map_err(|e| format!("Impossible de démarrer la caméra : {e}"))?;
     shared.lock().unwrap().status = CamStatus::Running;
     let opened = Instant::now();
+    let mut attention = Attention::default();
+    let mut analyzed: Option<Instant> = None;
     let mut errors = 0;
 
     while !stop.load(Ordering::Relaxed) {
-        let started = Instant::now();
-        let img = match camera.frame().and_then(|f| f.decode_image::<RgbFormat>()) {
+        // On lit toutes les images, sinon la caméra en accumule et on juge le passé ; on n'en analyse qu'une partie.
+        let frame = camera.frame();
+        if frame.is_ok() && analyzed.is_some_and(|t| t.elapsed() < ANALYSIS_INTERVAL) {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let img = match frame.and_then(|f| f.decode_image::<RgbFormat>()) {
             Ok(img) => {
                 errors = 0;
                 img
@@ -161,44 +165,43 @@ fn run(
                 if errors >= MAX_ERRORS {
                     return Err(format!("La caméra ne répond plus : {e}"));
                 }
-                std::thread::sleep(FRAME_INTERVAL);
+                std::thread::sleep(ANALYSIS_INTERVAL);
                 continue;
             }
         };
-
+        analyzed = Some(Instant::now());
+        // nokhwa n'utilise pas forcément la même version d'`image` que nous.
         let (w, h) = (img.width(), img.height());
-        let step = w.div_ceil(TARGET_WIDTH).max(1) as usize;
-        let (sw, sh) = (w as usize / step, h as usize / step);
-        let raw = img.as_raw();
-        let mut gray = Vec::with_capacity(sw * sh);
-        // Aperçu miroir (comme un selfie).
-        let mut rgba = vec![255u8; sw * sh * 4];
-        for y in 0..sh {
-            for x in 0..sw {
-                let i = ((y * step) * w as usize + x * step) * 3;
-                let (r, g, b) = (u32::from(raw[i]), u32::from(raw[i + 1]), u32::from(raw[i + 2]));
-                gray.push(((299 * r + 587 * g + 114 * b) / 1000) as u8);
-                let o = (y * sw + (sw - 1 - x)) * 4;
-                rgba[o..o + 3].copy_from_slice(&raw[i..i + 3]);
-            }
-        }
+        let Some(img) = image::RgbImage::from_raw(w, h, img.into_raw()) else { continue };
 
-        let image = rustface::ImageData::new(&gray, sw as u32, sh as u32);
-        let looking = detector.detect(&image).iter().any(|f| f.score() >= MIN_SCORE);
-
+        let warm = opened.elapsed() >= WARM_UP;
+        let gaze = if warm { analyzer.analyze(&img)? } else { None };
+        let preview = preview(&img);
         {
             let mut s = shared.lock().unwrap();
-            s.looking = looking || opened.elapsed() < WARM_UP;
+            if warm {
+                s.verdict = attention.update(gaze, s.tolerance, Instant::now());
+            }
             s.last_frame = Some(Instant::now());
-            s.preview = Some(Preview { size: [sw, sh], rgba });
+            s.preview = Some(preview);
         }
         ctx.request_repaint();
-
-        if let Some(wait) = FRAME_INTERVAL.checked_sub(started.elapsed()) {
-            std::thread::sleep(wait);
-        }
     }
     Ok(())
+}
+
+/// Aperçu réduit, en miroir (comme un selfie).
+fn preview(img: &image::RgbImage) -> Preview {
+    let step = img.width().div_ceil(PREVIEW_WIDTH).max(1);
+    let (w, h) = (img.width() / step, img.height() / step);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in (0..w).rev() {
+            let [r, g, b] = img.get_pixel(x * step, y * step).0;
+            rgba.extend([r, g, b, 255]);
+        }
+    }
+    Preview { size: [w as usize, h as usize], rgba }
 }
 
 #[cfg(test)]
@@ -206,20 +209,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_model_loads_and_blank_image_has_no_face() {
-        let model = rustface::read_model(Cursor::new(MODEL)).expect("model");
-        let mut d = rustface::create_detector_with_model(model);
-        d.set_min_face_size(40);
-        d.set_score_thresh(MIN_SCORE);
-        let blank = vec![128u8; 320 * 240];
-        let faces = d.detect(&rustface::ImageData::new(&blank, 320, 240));
-        assert!(faces.is_empty());
+    fn preview_is_mirrored() {
+        let mut img = image::RgbImage::new(4, 2);
+        img.put_pixel(0, 0, image::Rgb([9, 8, 7]));
+        let p = preview(&img);
+        assert_eq!(p.size, [4, 2]);
+        assert_eq!(p.rgba[12..16], [9, 8, 7, 255]);
     }
 
     #[test]
     fn a_silent_camera_never_counts_as_looking_away() {
         let now = Instant::now();
-        let mut s = Shared { status: CamStatus::Running, looking: false, last_frame: None, preview: None };
+        let mut s = Shared { status: CamStatus::Running, verdict: Verdict::Aside, tolerance: 1.0, last_frame: None, preview: None };
         assert!(s.is_looking(now));
         s.last_frame = Some(now);
         assert!(!s.is_looking(now + Duration::from_secs(1)));

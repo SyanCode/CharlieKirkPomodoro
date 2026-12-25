@@ -14,6 +14,36 @@ pub const SESSIONS: RangeInclusive<u32> = 1..=12;
 pub const AWAY_SECS: RangeInclusive<f32> = 0.5..=15.0;
 pub const ABSENCE_MIN: RangeInclusive<u32> = 1..=30;
 
+/// À quel point il faut détourner le regard pour que ça compte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sensitivity {
+    Low,
+    Normal,
+    High,
+}
+
+impl Sensitivity {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Normal, Self::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Faible",
+            Self::Normal => "Normale",
+            Self::High => "Élevée",
+        }
+    }
+
+    /// Multiplicateur des écarts de regard autorisés.
+    pub fn tolerance(self) -> f32 {
+        match self {
+            Self::Low => 1.4,
+            Self::Normal => 1.0,
+            Self::High => 0.7,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -25,6 +55,7 @@ pub struct Settings {
     /// Sans surveillance, l'appli est un Pomodoro classique et la caméra reste éteinte.
     pub watch: bool,
     pub camera: u32,
+    pub sensitivity: Sensitivity,
     /// Tolérance avant l'arrivée des memes.
     pub away_secs: f32,
     /// Met le minuteur en pause après cette absence.
@@ -44,6 +75,7 @@ impl Default for Settings {
             auto_start: true,
             watch: true,
             camera: 0,
+            sensitivity: Sensitivity::Normal,
             away_secs: 1.0,
             absence_min: 2,
             chime: true,

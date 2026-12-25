@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod attention;
 mod audio;
 mod defaults;
 mod deps;
 mod flood;
+mod gaze;
 mod guard;
 mod memes;
 mod proc;
