@@ -1,5 +1,6 @@
 //! État de l'application et logique à chaque image (minuteur, caméra, flood), sans dessin.
 
+use crate::attention::Verdict;
 use crate::audio::Audio;
 use crate::flood::{Flood, Sources};
 use crate::guard::AwayGuard;
@@ -166,8 +167,15 @@ impl App {
             let s = v.shared.lock().unwrap();
             return match &s.status {
                 CamStatus::Starting => "Démarrage de la caméra…".into(),
-                CamStatus::Running if s.is_looking(Instant::now()) => "Tout va bien, continue comme ça.".into(),
-                CamStatus::Running => "Reviens devant l'écran !".into(),
+                CamStatus::Running => match s.verdict(Instant::now()) {
+                    Verdict::Calibrating => "Regarde l'écran : je repère ta position…",
+                    Verdict::Looking => "Tout va bien, continue comme ça.",
+                    Verdict::Aside => "Tu regardes sur le côté : reviens à l'écran !",
+                    Verdict::Down => "Tu regardes en bas : reviens à l'écran !",
+                    Verdict::Up => "Tu regardes en l'air : reviens à l'écran !",
+                    Verdict::NoFace => "Je ne vois plus ton visage : reviens devant l'écran !",
+                }
+                .into(),
                 CamStatus::Error(e) => format!("{e}\nLe minuteur continue sans surveillance."),
             };
         }
@@ -267,7 +275,11 @@ impl App {
             self.guard.reset();
             return false;
         };
-        let looking = vision.shared.lock().unwrap().is_looking(now);
+        let looking = {
+            let mut shared = vision.shared.lock().unwrap();
+            shared.tolerance = self.settings.sensitivity.tolerance();
+            shared.is_looking(now)
+        };
         let flooding = self.guard.update(looking, now, self.settings.away_delay());
         if self.guard.away_for(now) >= self.settings.absence_limit() {
             self.pomodoro.running = false;

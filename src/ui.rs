@@ -200,6 +200,12 @@ impl App {
         if failed && ui.button("Réessayer la caméra").clicked() {
             self.restart_camera();
         }
+        if !failed && self.preview.is_some() {
+            let hint = "À utiliser si tu regardes l'écran et que l'appli croit le contraire (ou l'inverse).";
+            if ui.button("Recalibrer").on_hover_text(hint).clicked() {
+                self.restart_camera();
+            }
+        }
     }
 
     fn update_banner(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -284,6 +290,17 @@ impl App {
         ui.checkbox(&mut s.watch, "Surveiller avec la caméra (sinon : simple Pomodoro)");
         ui.add_enabled_ui(s.watch, |ui| {
             egui::Grid::new("surveillance").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                let label = ui.label(RichText::new("Sensibilité").color(INK));
+                egui::ComboBox::from_id_salt("sensibilite")
+                    .selected_text(s.sensitivity.label())
+                    .show_ui(ui, |ui| {
+                        for level in settings::Sensitivity::ALL {
+                            ui.selectable_value(&mut s.sensitivity, level, level.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                ui.end_row();
                 let label = ui.label(RichText::new("Tolérance avant les memes").color(INK));
                 ui.add(egui::Slider::new(&mut s.away_secs, settings::AWAY_SECS).step_by(0.5).suffix(" s"))
                     .labelled_by(label.id);
@@ -434,8 +451,8 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
 
 fn about_section(ui: &mut egui::Ui) {
     ui.label(small(
-        "La caméra n'est allumée que pendant une session de travail, uniquement pour savoir si un visage est \
-         devant l'écran. Aucune image n'est enregistrée ni envoyée. Tes réglages et statistiques restent sur cet \
+        "La caméra n'est allumée que pendant une session de travail, uniquement pour savoir si tu \
+         regardes l'écran. Aucune image n'est enregistrée ni envoyée. Tes réglages et statistiques restent sur cet \
          ordinateur. Au démarrage, l'appli demande seulement à GitHub quelle est la dernière version (aucune \
          donnée personnelle n'est envoyée).\n\n\
          Raccourcis : Espace (démarrer / pause), S (phase suivante), R (réinitialiser).\n\n\
